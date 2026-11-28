@@ -16,6 +16,8 @@
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
   body{padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));max-width:900px;margin:0 auto}
+  .turn{display:none;margin:0 0 10px;padding:10px 12px;border:1px solid var(--accent-2);border-radius:10px;color:var(--accent-2);font-weight:600;font-size:.95rem}
+  @media (orientation:portrait) and (max-width:700px){ .turn{display:block} }
   h1{font-size:1.25rem;margin:4px 0 2px}
   .sub{color:var(--muted);font-size:.95rem;margin:0 0 12px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -42,17 +44,20 @@
     .card{padding:8px}
     label{display:none}
     input[type=text]{padding:7px 10px}
-    .work{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:start}
-    .padwrap{margin:8px 0 0;width:min(100%, calc((100vh - 120px) * var(--ar,2.5714)));min-width:0}
-    .btns{margin-top:8px}
+    .card{display:grid;grid-template-columns:minmax(0,1fr) 150px;column-gap:10px;align-items:start}
+    .work{display:contents}
+    #nm{grid-column:2;grid-row:1}
+    .padwrap{grid-column:1;grid-row:1 / span 3;margin:0;width:min(100%, calc((100vh - 46px) * var(--ar,2.5714)));min-width:0}
+    .btns{grid-column:2;grid-row:2;margin-top:8px}
     .btns .row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
     .btns button{padding:8px 10px;min-height:38px;flex:1 1 100%}
     .btns #undo,.btns #clear{flex:1 1 calc(50% - 4px)}
-    .msg{margin-top:4px}
+    .msg{grid-column:1 / -1;grid-row:4;margin-top:4px;min-height:0}
+    .preview{grid-column:1 / -1}
   }
   @supports (height:100dvh){
     .padwrap{width:min(100%, calc((100dvh - 260px) * var(--ar,2.5714)))}
-    @media (orientation:landscape) and (max-height:620px){ .padwrap{width:min(100%, calc((100dvh - 120px) * var(--ar,2.5714)))} }
+    @media (orientation:landscape) and (max-height:620px){ .padwrap{width:min(100%, calc((100dvh - 46px) * var(--ar,2.5714)))} }
   }
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
   button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;min-height:46px}
@@ -71,9 +76,10 @@
 <h1>Sign here</h1>
 <p class="sub" id="sub">Sign with your finger or a stylus on the line below. Then send the picture back.</p>
 
+<div class="turn" id="turn">&#8635; Turn your phone sideways for more room to sign.</div>
 <div class="card">
   <label for="nm">Your name (used to name the picture)</label>
-  <input type="text" id="nm" autocomplete="name" placeholder="e.g. Joe Employee" maxlength="60">
+  <input type="text" id="nm" autocomplete="name" placeholder="e.g. Joe Employee" aria-label="Your name" maxlength="60">
 
   <div class="work">
   <div class="padwrap">
@@ -111,22 +117,39 @@
   'use strict';
   // ---- settings -----------------------------------------------------------
   // The pad is made for the way the phone is held: sideways on a phone = wide and flat (about 3 : 1), upright = taller (3 : 2), a big screen = 2 : 1, so it is as big as the screen allows.
-  var CW = 1800, CH = 700, BASE_Y, INK, LINEW = 4, LINE_X0 = 40, LINE_X1;
+  var MS = 1, CW = 1800, CH = 700, BASE_Y, INK, LINEW = 4, LINE_X0 = 40, LINE_X1;
   var strokes = [], cur = null;
   function wantWide(){ return !(window.matchMedia && matchMedia('(orientation:portrait)').matches); }
   function layout(){
     var port = !wantWide(), flat = !port && (window.innerHeight <= 620);
     var cw = port ? 1200 : (flat ? 1800 : 1400), ch = port ? 800 : 700;
     if (cw !== CW || ch !== CH || !BASE_Y) {
-      var fx = cw / CW, fy = ch / CH;
-      for (var i = 0; i < strokes.length; i++) for (var j = 0; j < strokes[i].pts.length; j++) { strokes[i].pts[j].x *= fx; strokes[i].pts[j].y *= fy; }
-      if (cur) for (var k = 0; k < cur.pts.length; k++) { cur.pts[k].x *= fx; cur.pts[k].y *= fy; }
+      // turning the phone: the signature keeps its shape (one scale for both directions), the baseline stays on the writing line,
+      // and every point remembers where it was drawn (mx,my) so turning back restores the original size instead of shrinking
+      var bo = BASE_Y || Math.round(CH * 0.72), bn = Math.round(ch * 0.72), all = [];
+      var addAll = function(l){ for (var j = 0; j < l.length; j++) all.push(l[j]); };
+      for (var i = 0; i < strokes.length; i++) addAll(strokes[i].pts);
+      if (cur) addAll(cur.pts);
+      var x1 = 0, y0 = 0, y1 = 0;
+      for (var p = 0; p < all.length; p++) {
+        var q = all[p];
+        if (q.mx === undefined) { q.mx = q.x / MS; q.my = (q.y - bo) / MS; }
+        if (q.mx > x1) x1 = q.mx; if (q.my < y0) y0 = q.my; if (q.my > y1) y1 = q.my;
+      }
+      var m = 24, ns = 1;
+      if (x1 > 0) ns = Math.min(ns, (cw - m) / x1);
+      if (y0 < 0) ns = Math.min(ns, (bn - m) / -y0);
+      if (y1 > 0) ns = Math.min(ns, (ch - bn - m) / y1);
+      if (!(ns > 0)) ns = 1;
+      for (var r = 0; r < all.length; r++) { all[r].x = all[r].mx * ns; all[r].y = bn + all[r].my * ns; }
+      MS = ns;
       CW = cw; CH = ch;
       cv.width = CW; cv.height = CH;
     }
     BASE_Y = Math.round(CH * 0.72);      // the writing line (same in the guide and in the picture)
     INK = Math.round(CW * 0.005);        // pen width in picture pixels
     LINE_X1 = CW - 40;
+    document.getElementById('nm').placeholder = flat ? 'Your name' : 'e.g. Joe Employee';
     document.getElementById('pad').style.setProperty('--ar', CW / CH);
     document.querySelector('.padwrap').style.setProperty('--ar', CW / CH);
     xm.style.top = (BASE_Y / CH * 100) + '%';
@@ -157,8 +180,19 @@
     c.beginPath(); c.moveTo(LINE_X0, BASE_Y); c.lineTo(LINE_X1, BASE_Y); c.stroke();
     c.restore();
   }
+  // finger jitter: each point is averaged with its neighbours (two passes); the real points are kept, the ends stay where the finger went down and up
+  function smoothPts(p){
+    var a = p;
+    for (var pass = 0; pass < 2 && a.length > 3; pass++) {
+      var b = [a[0]];
+      for (var i = 1; i < a.length - 1; i++) b.push({ x: (a[i-1].x + 2 * a[i].x + a[i+1].x) / 4, y: (a[i-1].y + 2 * a[i].y + a[i+1].y) / 4 });
+      b.push(a[a.length - 1]);
+      a = b;
+    }
+    return a;
+  }
   function drawStroke(c, s){
-    var p = s.pts;
+    var p = smoothPts(s.pts);
     c.strokeStyle = '#000'; c.fillStyle = '#000'; c.lineWidth = INK; c.lineCap = 'round'; c.lineJoin = 'round';
     if (p.length === 1) { c.beginPath(); c.arc(p[0].x, p[0].y, INK / 2, 0, 6.2832); c.fill(); return; }
     c.beginPath(); c.moveTo(p[0].x, p[0].y);
@@ -197,7 +231,7 @@
     if (!evs.length) evs = [e];
     for (var i = 0; i < evs.length; i++) {
       var p = pos(evs[i]), l = cur.pts[cur.pts.length - 1];
-      if ((p.x - l.x) * (p.x - l.x) + (p.y - l.y) * (p.y - l.y) >= 4) cur.pts.push(p);
+      if ((p.x - l.x) * (p.x - l.x) + (p.y - l.y) * (p.y - l.y) >= 16) cur.pts.push(p);
     }
     redraw();
   });
