@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1f3b5c">
+<title>eB620 - Sign here</title>
+<style>
+  :root{
+    --bg:#f3f5f8; --card:#fff; --ink:#111; --text:#1b2530; --muted:#5d6b7a; --line:#d5dbe3;
+    --accent:#1f3b5c; --accent-2:#2e6aa6; --ok:#1d7a46; --warn:#a15c00;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#10161d; --card:#1a232d; --text:#e8edf2; --muted:#9aa9b8; --line:#2b3947; --accent:#5b9bd5; --accent-2:#5b9bd5; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  body{padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));max-width:900px;margin:0 auto}
+  h1{font-size:1.25rem;margin:4px 0 2px}
+  .sub{color:var(--muted);font-size:.95rem;margin:0 0 12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  label{display:block;font-weight:600;font-size:.9rem;margin:0 0 4px}
+  input[type=text]{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
+  .padwrap{margin:12px auto;width:min(100%, calc((100vh - 300px) * 2));min-width:260px}
+  .pad{position:relative;width:100%;aspect-ratio:2/1;background:#fff;border:2px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none}
+  .pad canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+  .hint{position:absolute;left:3%;bottom:3.5%;font-size:.8rem;color:#8a97a5;pointer-events:none;transition:opacity .2s}
+  .xmark{position:absolute;left:3%;font-size:1.6rem;color:#8a97a5;pointer-events:none;line-height:1}
+  .rot{display:none;color:var(--warn);font-size:.9rem;margin:6px 0 0;text-align:center}
+  @media (orientation:portrait) and (max-width:600px){ .rot{display:block} }
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;min-height:46px}
+  .primary{background:var(--accent);color:#fff;flex:1 1 160px}
+  .second{background:transparent;color:var(--text);border:1px solid var(--line);flex:0 1 auto}
+  button:disabled{opacity:.45;cursor:default}
+  .msg{margin-top:10px;font-size:.95rem;min-height:1.4em}
+  .msg.ok{color:var(--ok)} .msg.warn{color:var(--warn)}
+  .steps{margin:12px 0 0;padding-left:1.2em;color:var(--muted);font-size:.9rem}
+  .small{color:var(--muted);font-size:.8rem;margin-top:12px}
+  .preview{display:none;margin-top:10px;text-align:center}
+  .preview img{max-width:100%;border:1px dashed var(--line);border-radius:8px;background:#fff}
+</style>
+</head>
+<body>
+<h1>Sign here</h1>
+<p class="sub" id="sub">Sign with your finger or a stylus on the line below. Then send the picture back.</p>
+
+<div class="card">
+  <label for="nm">Your name (used to name the picture)</label>
+  <input type="text" id="nm" autocomplete="name" placeholder="e.g. Ron Halabisky" maxlength="60">
+
+  <div class="padwrap">
+    <div class="pad" id="pad">
+      <canvas id="cv" width="1400" height="700" aria-label="Signature area"></canvas>
+      <span class="xmark" id="xm">&times;</span>
+      <span class="hint" id="hint">Sign on the line</span>
+    </div>
+    <div class="rot">Tip: turn the phone sideways for more room.</div>
+  </div>
+
+  <div class="row">
+    <button class="second" id="undo" disabled>Undo</button>
+    <button class="second" id="clear" disabled>Clear</button>
+    <button class="primary" id="send" disabled>Send my signature</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button class="second" id="save" disabled style="flex:1 1 100%">Save the picture instead</button>
+  </div>
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+  <div class="preview" id="pv"><img id="pvimg" alt="Your signature"></div>
+  <ol class="steps" id="steps">
+    <li>Sign on the line, then tap <b>Send my signature</b>.</li>
+    <li>Choose <b>Mail</b> (or Gmail / Outlook) in the list that opens.</li>
+    <li id="tostep">Send it to the person who asked you for it.</li>
+  </ol>
+</div>
+<p class="small">Your signature stays on this phone until you send it yourself. Nothing is uploaded to any web server by this page.</p>
+
+<script>
+(function(){
+  'use strict';
+  // ---- settings -----------------------------------------------------------
+  var CW = 1400, CH = 700;           // size of the picture that is made
+  var BASE_Y = Math.round(CH * 0.72); // the writing line (same in the guide and in the picture)
+  var INK = 7;                       // pen width in picture pixels
+  var LINEW = 4;                     // writing line width in the picture
+  var LINE_X0 = 40, LINE_X1 = CW - 40;
+  // ---- optional: who to send it to. Link form:  ...?to=name@example.com  --------
+  var q = new URLSearchParams(location.search);
+  var TO = (q.get('to') || '').trim();
+  var FOR = (q.get('for') || '').trim();
+  if (TO && /^[^\s@]+@[^\s@]+$/.test(TO)) {
+    document.getElementById('tostep').innerHTML = 'Address the email to <b>' + TO.replace(/[<>&"]/g,'') + '</b> and send it.';
+  }
+  if (FOR) { document.getElementById('sub').textContent = 'Signature for ' + FOR.replace(/[<>&]/g,'') + '. Sign with your finger or a stylus on the line below.'; }
+
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var strokes = [], cur = null;
+  var msg = document.getElementById('msg');
+  var btnSend = document.getElementById('send'), btnSave = document.getElementById('save');
+  var btnUndo = document.getElementById('undo'), btnClear = document.getElementById('clear');
+  var hint = document.getElementById('hint'), xm = document.getElementById('xm');
+
+  // the guide's "x" sits on the writing line
+  xm.style.top = (BASE_Y / CH * 100) + '%'; xm.style.transform = 'translateY(-85%)';
+
+  function setMsg(t, cls){ msg.textContent = t || ''; msg.className = 'msg' + (cls ? ' ' + cls : ''); }
+
+  function drawGuide(c){
+    c.save();
+    c.strokeStyle = '#9aa7b5'; c.lineWidth = LINEW; c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(LINE_X0, BASE_Y); c.lineTo(LINE_X1, BASE_Y); c.stroke();
+    c.restore();
+  }
+  function drawStroke(c, s){
+    var p = s.pts;
+    c.strokeStyle = '#000'; c.fillStyle = '#000'; c.lineWidth = INK; c.lineCap = 'round'; c.lineJoin = 'round';
+    if (p.length === 1) { c.beginPath(); c.arc(p[0].x, p[0].y, INK / 2, 0, 6.2832); c.fill(); return; }
+    c.beginPath(); c.moveTo(p[0].x, p[0].y);
+    for (var i = 1; i < p.length - 1; i++) {
+      var mx = (p[i].x + p[i+1].x) / 2, my = (p[i].y + p[i+1].y) / 2;
+      c.quadraticCurveTo(p[i].x, p[i].y, mx, my);
+    }
+    c.lineTo(p[p.length-1].x, p[p.length-1].y);
+    c.stroke();
+  }
+  function redraw(){
+    ctx.clearRect(0, 0, CW, CH);
+    drawGuide(ctx);
+    for (var i = 0; i < strokes.length; i++) drawStroke(ctx, strokes[i]);
+    if (cur) drawStroke(ctx, cur);
+    var has = strokes.length > 0 || !!cur;
+    btnSend.disabled = btnSave.disabled = btnClear.disabled = btnUndo.disabled = !has;
+    hint.style.opacity = has ? 0 : 1;
+  }
+  function pos(e){
+    var r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * CW / r.width, y: (e.clientY - r.top) * CH / r.height };
+  }
+  cv.addEventListener('pointerdown', function(e){
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try { cv.setPointerCapture(e.pointerId); } catch(_){}
+    cur = { id: e.pointerId, pts: [pos(e)] };
+    setMsg('');
+    redraw();
+  });
+  cv.addEventListener('pointermove', function(e){
+    if (!cur || e.pointerId !== cur.id) return;
+    e.preventDefault();
+    var evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [e];
+    if (!evs.length) evs = [e];
+    for (var i = 0; i < evs.length; i++) {
+      var p = pos(evs[i]), l = cur.pts[cur.pts.length - 1];
+      if ((p.x - l.x) * (p.x - l.x) + (p.y - l.y) * (p.y - l.y) >= 4) cur.pts.push(p);
+    }
+    redraw();
+  });
+  function end(e){
+    if (!cur || (e && e.pointerId !== cur.id)) return;
+    strokes.push(cur); cur = null; redraw();
+  }
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+  cv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  document.addEventListener('touchmove', function(e){ if (e.target === cv) e.preventDefault(); }, { passive: false });
+
+  btnUndo.addEventListener('click', function(){ strokes.pop(); redraw(); hidePreview(); });
+  btnClear.addEventListener('click', function(){ strokes = []; cur = null; redraw(); setMsg(''); hidePreview(); });
+
+  // ---- make the picture: white paper, the black writing line, the black signature ----
+  function makeCanvas(){
+    var c = document.createElement('canvas'); c.width = CW; c.height = CH;
+    var g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, CW, CH);
+    g.save(); g.strokeStyle = '#000'; g.lineWidth = LINEW; g.beginPath(); g.moveTo(LINE_X0, BASE_Y); g.lineTo(LINE_X1, BASE_Y); g.stroke(); g.restore();
+    for (var i = 0; i < strokes.length; i++) drawStroke(g, strokes[i]);
+    return c;
+  }
+  function fileName(){
+    var n = document.getElementById('nm').value.trim().replace(/[^A-Za-z0-9 _.-]/g, '').replace(/\s+/g, '_');
+    var d = new Date(), z = function(v){ return (v < 10 ? '0' : '') + v; };
+    return 'signature_' + (n || 'signer') + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '.png';
+  }
+  function toBlob(){
+    return new Promise(function(res, rej){
+      var c = makeCanvas();
+      if (c.toBlob) c.toBlob(function(b){ b ? res(b) : rej(new Error('no picture')); }, 'image/png');
+      else rej(new Error('This browser cannot make the picture.'));
+    });
+  }
+  function hidePreview(){ document.getElementById('pv').style.display = 'none'; }
+  function showPreview(blob){
+    var im = document.getElementById('pvimg');
+    if (im._u) URL.revokeObjectURL(im._u);
+    im._u = URL.createObjectURL(blob); im.src = im._u;
+    document.getElementById('pv').style.display = 'block';
+  }
+  function download(blob, name){
+    var u = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = u; a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(u); a.remove(); }, 4000);
+  }
+  btnSave.addEventListener('click', function(){
+    toBlob().then(function(b){
+      showPreview(b); download(b, fileName());
+      setMsg('The picture was saved to this phone (look in Downloads or Photos). On an iPhone you may need to press and hold the picture below and choose Save to Photos.', 'ok');
+    }).catch(function(e){ setMsg(e.message, 'warn'); });
+  });
+  btnSend.addEventListener('click', function(){
+    toBlob().then(function(b){
+      var name = fileName(), file;
+      showPreview(b);
+      try { file = new File([b], name, { type: 'image/png' }); } catch(_) { file = null; }
+      var data = file && { files: [file], title: 'My signature', text: 'My signature for the eB620 report.' };
+      if (data && navigator.canShare && navigator.canShare(data) && navigator.share) {
+        return navigator.share(data).then(function(){
+          setMsg('Done. If you chose Mail, check the email was sent.', 'ok');
+        }).catch(function(e){
+          if (e && e.name === 'AbortError') setMsg('Not sent. Tap Send my signature to try again.', 'warn');
+          else { download(b, name); setMsg('Sharing is not available here, so the picture was saved instead. Attach it to an email.', 'warn'); }
+        });
+      }
+      download(b, name);
+      setMsg('Sharing is not available on this device, so the picture was saved. Attach it to an email (look in Downloads).', 'warn');
+    }).catch(function(e){ setMsg(e.message, 'warn'); });
+  });
+
+  // test hook (used by the checks, harmless otherwise)
+  window.__sigpad = { toBlob: toBlob, strokes: function(){ return strokes.length; }, size: [CW, CH, BASE_Y] };
+  redraw();
+})();
+</script>
+</body>
+</html>
