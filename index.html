@@ -21,13 +21,39 @@
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
   label{display:block;font-weight:600;font-size:.9rem;margin:0 0 4px}
   input[type=text]{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text)}
-  .padwrap{margin:12px auto;width:min(100%, calc((100vh - 300px) * 2));min-width:260px}
-  .pad{position:relative;width:100%;aspect-ratio:2/1;background:#fff;border:2px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none}
+  .padwrap{margin:12px auto;width:min(100%, calc((100vh - 260px) * var(--ar,2.5714)));min-width:300px}
+  .pad{position:relative;width:100%;aspect-ratio:var(--ar,2.5714);background:#fff;border:2px solid var(--line);border-radius:10px;overflow:hidden;touch-action:none}
   .pad canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
   .hint{position:absolute;left:3%;bottom:3.5%;font-size:.8rem;color:#8a97a5;pointer-events:none;transition:opacity .2s}
   .xmark{position:absolute;left:3%;font-size:1.6rem;color:#8a97a5;pointer-events:none;line-height:1}
   .rot{display:none;color:var(--warn);font-size:.9rem;margin:6px 0 0;text-align:center}
-  @media (orientation:portrait) and (max-width:600px){ .rot{display:block} }
+  @media (orientation:portrait) and (max-width:600px){
+    .rot{display:block}
+    body{padding-left:8px;padding-right:8px}
+    .card{padding:8px}
+    .padwrap{margin:8px 0}
+  }
+  .work{display:block}
+  .btns{display:block}
+  /* a phone held sideways: little height, so the heading and notes go, the buttons move beside the pad and the pad gets all the height that is left */
+  @media (orientation:landscape) and (max-height:620px){
+    body{padding-top:6px;padding-bottom:8px}
+    h1,.sub,.steps,.small,.rot{display:none}
+    .card{padding:8px}
+    label{display:none}
+    input[type=text]{padding:7px 10px}
+    .work{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:10px;align-items:start}
+    .padwrap{margin:8px 0 0;width:min(100%, calc((100vh - 120px) * var(--ar,2.5714)));min-width:0}
+    .btns{margin-top:8px}
+    .btns .row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+    .btns button{padding:8px 10px;min-height:38px;flex:1 1 100%}
+    .btns #undo,.btns #clear{flex:1 1 calc(50% - 4px)}
+    .msg{margin-top:4px}
+  }
+  @supports (height:100dvh){
+    .padwrap{width:min(100%, calc((100dvh - 260px) * var(--ar,2.5714)))}
+    @media (orientation:landscape) and (max-height:620px){ .padwrap{width:min(100%, calc((100dvh - 120px) * var(--ar,2.5714)))} }
+  }
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
   button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;min-height:46px}
   .primary{background:var(--accent);color:#fff;flex:1 1 160px}
@@ -47,17 +73,19 @@
 
 <div class="card">
   <label for="nm">Your name (used to name the picture)</label>
-  <input type="text" id="nm" autocomplete="name" placeholder="e.g. Ron Halabisky" maxlength="60">
+  <input type="text" id="nm" autocomplete="name" placeholder="e.g. Joe Employee" maxlength="60">
 
+  <div class="work">
   <div class="padwrap">
     <div class="pad" id="pad">
-      <canvas id="cv" width="1400" height="700" aria-label="Signature area"></canvas>
+      <canvas id="cv" width="1200" height="800" aria-label="Signature area"></canvas>
       <span class="xmark" id="xm">&times;</span>
       <span class="hint" id="hint">Sign on the line</span>
     </div>
     <div class="rot">Tip: turn the phone sideways for more room.</div>
   </div>
 
+  <div class="btns">
   <div class="row">
     <button class="second" id="undo" disabled>Undo</button>
     <button class="second" id="clear" disabled>Clear</button>
@@ -65,6 +93,8 @@
   </div>
   <div class="row" style="margin-top:6px">
     <button class="second" id="save" disabled style="flex:1 1 100%">Save the picture instead</button>
+  </div>
+  </div>
   </div>
   <div class="msg" id="msg" role="status" aria-live="polite"></div>
   <div class="preview" id="pv"><img id="pvimg" alt="Your signature"></div>
@@ -80,11 +110,28 @@
 (function(){
   'use strict';
   // ---- settings -----------------------------------------------------------
-  var CW = 1400, CH = 700;           // size of the picture that is made
-  var BASE_Y = Math.round(CH * 0.72); // the writing line (same in the guide and in the picture)
-  var INK = 7;                       // pen width in picture pixels
-  var LINEW = 4;                     // writing line width in the picture
-  var LINE_X0 = 40, LINE_X1 = CW - 40;
+  // The pad is made for the way the phone is held: sideways on a phone = wide and flat (about 3 : 1), upright = taller (3 : 2), a big screen = 2 : 1, so it is as big as the screen allows.
+  var CW = 1800, CH = 700, BASE_Y, INK, LINEW = 4, LINE_X0 = 40, LINE_X1;
+  var strokes = [], cur = null;
+  function wantWide(){ return !(window.matchMedia && matchMedia('(orientation:portrait)').matches); }
+  function layout(){
+    var port = !wantWide(), flat = !port && (window.innerHeight <= 620);
+    var cw = port ? 1200 : (flat ? 1800 : 1400), ch = port ? 800 : 700;
+    if (cw !== CW || ch !== CH || !BASE_Y) {
+      var fx = cw / CW, fy = ch / CH;
+      for (var i = 0; i < strokes.length; i++) for (var j = 0; j < strokes[i].pts.length; j++) { strokes[i].pts[j].x *= fx; strokes[i].pts[j].y *= fy; }
+      if (cur) for (var k = 0; k < cur.pts.length; k++) { cur.pts[k].x *= fx; cur.pts[k].y *= fy; }
+      CW = cw; CH = ch;
+      cv.width = CW; cv.height = CH;
+    }
+    BASE_Y = Math.round(CH * 0.72);      // the writing line (same in the guide and in the picture)
+    INK = Math.round(CW * 0.005);        // pen width in picture pixels
+    LINE_X1 = CW - 40;
+    document.getElementById('pad').style.setProperty('--ar', CW / CH);
+    document.querySelector('.padwrap').style.setProperty('--ar', CW / CH);
+    xm.style.top = (BASE_Y / CH * 100) + '%';
+    if (window.__sigpad) window.__sigpad.size = [CW, CH, BASE_Y];
+  }
   // ---- optional: who to send it to. Link form:  ...?to=name@example.com  --------
   var q = new URLSearchParams(location.search);
   var TO = (q.get('to') || '').trim();
@@ -95,14 +142,12 @@
   if (FOR) { document.getElementById('sub').textContent = 'Signature for ' + FOR.replace(/[<>&]/g,'') + '. Sign with your finger or a stylus on the line below.'; }
 
   var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-  var strokes = [], cur = null;
   var msg = document.getElementById('msg');
   var btnSend = document.getElementById('send'), btnSave = document.getElementById('save');
   var btnUndo = document.getElementById('undo'), btnClear = document.getElementById('clear');
   var hint = document.getElementById('hint'), xm = document.getElementById('xm');
 
-  // the guide's "x" sits on the writing line
-  xm.style.top = (BASE_Y / CH * 100) + '%'; xm.style.transform = 'translateY(-85%)';
+  xm.style.transform = 'translateY(-85%)';
 
   function setMsg(t, cls){ msg.textContent = t || ''; msg.className = 'msg' + (cls ? ' ' + cls : ''); }
 
@@ -228,7 +273,9 @@
 
   // test hook (used by the checks, harmless otherwise)
   window.__sigpad = { toBlob: toBlob, strokes: function(){ return strokes.length; }, size: [CW, CH, BASE_Y] };
-  redraw();
+  layout(); redraw();
+  window.addEventListener('resize', function(){ layout(); redraw(); });
+  window.addEventListener('orientationchange', function(){ setTimeout(function(){ layout(); redraw(); }, 200); });
 })();
 </script>
 </body>
